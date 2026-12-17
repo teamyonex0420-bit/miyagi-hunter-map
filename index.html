@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#173b32">
+<link rel="manifest" href="manifest.webmanifest">
+<title>宮城ハンターマップ（試作版）</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;color:#18231f;background:#f3f6f4}
+*{box-sizing:border-box}body{margin:0}header{background:#173b32;color:white;padding:18px 16px}
+h1{font-size:20px;margin:0 0 4px}.sub{font-size:12px;opacity:.85}
+main{padding:14px;max-width:760px;margin:auto}.status{background:#fff;border-radius:14px;padding:16px;box-shadow:0 2px 12px #10251b12}
+.status strong{display:block;font-size:27px;margin:5px 0}.unknown{color:#626b67}
+button,.filelabel{border:0;border-radius:10px;padding:12px 14px;background:#1e5b49;color:#fff;font-size:15px;font-weight:600;display:inline-block}
+button:disabled{opacity:.5}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#map{width:100%;height:330px;background:#e7ece8;border:1px solid #cbd5ce;border-radius:12px;margin-top:14px;display:block}
+small,.note{font-size:12px;color:#53615a;line-height:1.6}.panel{background:white;border-radius:12px;padding:14px;margin-top:12px}
+#coords{font-variant-numeric:tabular-nums;font-size:14px}.warn{color:#8a4a00;background:#fff4df;border-radius:10px;padding:12px;margin-top:12px;font-size:13px;line-height:1.6}
+input[type=file]{display:none}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-top:9px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}
+footer{padding:16px 2px 28px}.muted{color:#68736d}
+</style>
+</head>
+<body>
+<header><h1>宮城ハンターマップ</h1><div class="sub">銃猟専用・試作版 / オフライン対応の土台</div></header>
+<main>
+<section class="status">
+ <div class="muted">現在地の判定</div>
+ <strong id="result" class="unknown">要確認</strong>
+ <div id="reason" class="note">公式の区域データがまだ登録されていません。銃猟可能とは判定しません。</div>
+ <div class="row"><button id="locate">現在地を取得</button><label class="filelabel" for="geojson">区域データを読み込む</label><input id="geojson" type="file" accept=".json,.geojson,application/geo+json"></div>
+</section>
+<canvas id="map" aria-label="読み込んだ区域データと現在地の表示"></canvas>
+<div class="legend">
+ <span><i class="dot" style="background:#c43e3e"></i>銃猟禁止</span>
+ <span><i class="dot" style="background:#e4a52b"></i>銃猟制限</span>
+ <span><i class="dot" style="background:#87918b"></i>要確認</span>
+ <span><i class="dot" style="background:#2476c7"></i>現在地</span>
+</div>
+<section class="panel">
+ <b>GPS情報</b><p id="coords">未取得</p>
+ <small>携帯電波がなくてもGPSを受信できる場合があります。屋内・谷間・樹木の密集地では位置誤差が大きくなることがあります。</small>
+</section>
+<div class="warn"><b>重要：</b>この試作版は狩猟可否を保証しません。宮城県の公式位置図は「区域図ではない」と案内されています。正確な区域境界、最新の告示、狩猟期間・対象鳥獣・土地への立入り・安全距離等を別途確認してください。境界付近やデータ未登録時は必ず「要確認」です。</div>
+<section class="panel">
+ <b>区域データの状態</b>
+ <p id="dataState" class="note">未登録（判定機能は停止中）</p>
+ <small>GeoJSONの各地物に properties.status を設定してください。値は "ban"（禁止）または "restrict"（制限）。出典・施行日・更新日が確認できた公式データだけを登録してください。</small>
+</section>
+<footer class="note">試作版 v0.1.0 / 宮城県向け / 銃猟専用<br>地図上の区域表示は、読み込んだGeoJSONの範囲を模式的に表示します。背景地図・公式区域データは未収録です。</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let geo=null, pos=null;
+const canvas=$("map"), ctx=canvas.getContext("2d");
+function resize(){const dpr=devicePixelRatio||1;canvas.width=canvas.clientWidth*dpr;canvas.height=canvas.clientHeight*dpr;draw()}
+window.addEventListener("resize",resize);
+function features(){if(!geo)return [];return geo.type==="FeatureCollection"?geo.features:geo.type==="Feature"?[geo]:[]}
+function allCoords(g,out=[]){if(!g)return out;const walk=x=>{if(typeof x[0]==="number")out.push(x);else x.forEach(walk)};walk(g.coordinates);return out}
+function bounds(){let pts=[];features().forEach(f=>allCoords(f.geometry,pts));if(pos)pts.push([pos.longitude,pos.latitude]);if(!pts.length)return [140.2,37.7,141.8,39.1];let xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);let pad=.08;return [Math.min(...xs)-pad,Math.min(...ys)-pad,Math.max(...xs)+pad,Math.max(...ys)+pad]}
+function project(p,b){let [x0,y0,x1,y1]=b;let w=canvas.width,h=canvas.height;let sx=w/(x1-x0),sy=h/(y1-y0),s=Math.min(sx,sy);let ox=(w-(x1-x0)*s)/2,oy=(h-(y1-y0)*s)/2;return [ox+(p[0]-x0)*s,h-(oy+(p[1]-y0)*s)]}
+function ringPath(r,b){r.forEach((p,i)=>{let [x,y]=project(p,b);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath()}
+function drawGeom(g,b){if(!g)return;let polys=[];if(g.type==="Polygon")polys=[g.coordinates];if(g.type==="MultiPolygon")polys=g.coordinates;polys.forEach(poly=>{ctx.beginPath();poly.forEach(r=>ringPath(r,b));let f=features().find(x=>x.geometry===g);let st=f?.properties?.status;ctx.fillStyle=st==="ban"?"#c43e3e55":st==="restrict"?"#e4a52b66":"#87918b55";ctx.strokeStyle=st==="ban"?"#a52d2d":st==="restrict"?"#a87413":"#68736d";ctx.lineWidth=2;ctx.fill("evenodd");ctx.stroke()})}
+function draw(){let w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);ctx.fillStyle="#e7ece8";ctx.fillRect(0,0,w,h);ctx.strokeStyle="#d4ddd6";ctx.lineWidth=1;for(let x=0;x<w;x+=45){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke()}for(let y=0;y<h;y+=45){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}let b=bounds();features().forEach(f=>drawGeom(f.geometry,b));if(pos){let [x,y]=project([pos.longitude,pos.latitude],b);ctx.beginPath();ctx.arc(x,y,9*(devicePixelRatio||1),0,Math.PI*2);ctx.fillStyle="#2476c7";ctx.fill();ctx.strokeStyle="white";ctx.lineWidth=3;ctx.stroke()}if(!geo){ctx.fillStyle="#58655e";ctx.font=`${14*(devicePixelRatio||1)}px sans-serif`;ctx.textAlign="center";ctx.fillText("区域データ未登録",w/2,h/2)}}
+function pointInRing(point,ring){let [x,y]=point,inside=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){let [xi,yi]=ring[i],[xj,yj]=ring[j];let hit=((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi);if(hit)inside=!inside}return inside}
+function inGeom(p,g){if(g.type==="Polygon")return pointInRing(p,g.coordinates[0])&&!g.coordinates.slice(1).some(r=>pointInRing(p,r));if(g.type==="MultiPolygon")return g.coordinates.some(poly=>pointInRing(p,poly[0])&&!poly.slice(1).some(r=>pointInRing(p,r)));return false}
+function classify(){let hit=features().filter(f=>inGeom([pos.longitude,pos.latitude],f.geometry));if(!hit.length){$("result").textContent="要確認";$("reason").textContent="読み込んだ区域データの範囲内に該当区域が見つかりません。データの網羅性が確認できないため、銃猟可能とは判定しません。";return}
+let ban=hit.some(f=>f.properties?.status==="ban"),res=hit.some(f=>f.properties?.status==="restrict");$("result").textContent=ban?"銃猟禁止":res?"銃猟制限あり":"要確認";$("reason").textContent=ban?"登録された禁止区域に該当します。":res?"登録された制限区域に該当します。制限内容を確認してください。":"区域データの属性が不明です。銃猟可能とは判定しません。"}
+$("locate").onclick=()=>{if(!navigator.geolocation){$("reason").textContent="この端末・ブラウザではGPSを利用できません。";return}$("locate").disabled=true;navigator.geolocation.getCurrentPosition(p=>{pos={latitude:p.coords.latitude,longitude:p.coords.longitude,accuracy:p.coords.accuracy};$("coords").textContent=`緯度 ${pos.latitude.toFixed(6)} / 経度 ${pos.longitude.toFixed(6)} / 誤差 約${Math.round(pos.accuracy)}m`;if(geo)classify();draw();$("locate").disabled=false},e=>{$("reason").textContent="位置情報を取得できません。位置情報の許可と端末のGPS設定を確認してください。";$("locate").disabled=false},{enableHighAccuracy:true,timeout:15000,maximumAge:0})};
+$("geojson").onchange=async e=>{let f=e.target.files[0];if(!f)return;try{let data=JSON.parse(await f.text());if(!["Feature","FeatureCollection"].includes(data.type))throw Error("GeoJSON形式ではありません");geo=data;$("dataState").textContent=`読み込み済み：${f.name} / 地物 ${features().length}件（この試作版では再起動後に再読み込みが必要です）`;if(pos)classify();draw()}catch(err){$("dataState").textContent="読み込み失敗："+err.message}};
+resize();
+if("serviceWorker" in navigator && location.protocol.startsWith("http"))window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+</script>
+</body></html>
